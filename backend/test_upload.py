@@ -114,6 +114,7 @@ class UploadRouteTests(unittest.TestCase):
             filename="CustomName.java",
             commit_message="Add Main",
             overwrite=False,
+            folder="",
         )
 
     @patch("routers.upload.load_settings", return_value=_SETTINGS)
@@ -243,6 +244,59 @@ class GitHubUploadTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 422)
         self.assertIn("rejected the upload", str(raised.exception))
+
+    @patch("services.github_service.requests.put")
+    @patch("services.github_service.requests.get")
+    def test_upload_to_folder_uses_folder_prefix_in_github_path(
+        self, get_mock, put_mock
+    ):
+        code = "public class TwoSum {}"
+        get_mock.return_value = _github_response(404)
+        put_mock.return_value = _github_response(
+            201,
+            {
+                "commit": {"html_url": "https://github.com/o/r/commit/abc"},
+                "content": {
+                    "html_url": "https://github.com/o/r/blob/main/Leetcode/TwoSum.java"
+                },
+            },
+        )
+
+        result = github_service.upload_java_file(
+            "octocat",
+            "DSA",
+            "main",
+            "ghp_token",
+            code,
+            "TwoSum.java",
+            "Add TwoSum",
+            folder="Leetcode",
+        )
+
+        self.assertEqual(result["filename"], "Leetcode/TwoSum.java")
+        get_mock.assert_called_once_with(
+            "https://api.github.com/repos/octocat/DSA/contents/Leetcode/TwoSum.java",
+            headers=ANY,
+            params={"ref": "main"},
+            timeout=10,
+        )
+        self.assertEqual(
+            put_mock.call_args.args[0],
+            "https://api.github.com/repos/octocat/DSA/contents/Leetcode/TwoSum.java",
+        )
+
+    def test_invalid_folder_is_rejected(self):
+        with self.assertRaises(ValueError):
+            github_service.upload_java_file(
+                "octocat",
+                "DSA",
+                "main",
+                "ghp_token",
+                "public class Main {}",
+                "Main.java",
+                "Add Main",
+                folder="../bad",
+            )
 
 
 if __name__ == "__main__":

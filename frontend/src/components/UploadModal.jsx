@@ -39,6 +39,7 @@ export default function UploadModal({
   onSuccess,
   returnFocusRef,
 }) {
+  const [folder, setFolder] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
   const [filename, setFilename] = useState(() => getSuggestedFilename(code));
   const [phase, setPhase] = useState('form');
@@ -74,6 +75,7 @@ export default function UploadModal({
         filename: filename.trim(),
         commit_message: commitMessage.trim(),
         overwrite,
+        folder,
       });
     } catch (error) {
       if (error.response?.status === 409 && !overwrite) {
@@ -144,11 +146,27 @@ export default function UploadModal({
         </div>
 
         <p className="upload-preview">
-          {`Repository: ${settings.username}/${settings.repo} (${settings.branch})`}
+          {`Repository: ${settings.username}/${settings.repo}${folder ? `/${folder}` : ''} (${settings.branch})`}
         </p>
 
         {phase === 'form' ? (
           <form className="upload-form" onSubmit={handleSubmit}>
+            <label className="field" htmlFor="upload-folder">
+              <span>Repository</span>
+              <select
+                id="upload-folder"
+                onChange={(event) => setFolder(event.target.value)}
+                value={folder}
+              >
+                <option value="">
+                  {`${settings.username}/${settings.repo} (${settings.branch})`}
+                </option>
+                <option value="Leetcode">
+                  {`${settings.repo}/Leetcode (${settings.branch})`}
+                </option>
+              </select>
+            </label>
+
             <label className="field" htmlFor="upload-filename">
               <span>File name</span>
               <input

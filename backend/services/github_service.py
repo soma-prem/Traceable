@@ -12,6 +12,7 @@ GITHUB_API_URL = "https://api.github.com"
 REQUEST_TIMEOUT_SECONDS = 10
 _TOKEN_PREFIXES = ("github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_")
 _JAVA_FILENAME_PATTERN = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\.java")
+_FOLDER_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class GitHubValidationError(ValueError):
@@ -169,16 +170,23 @@ def upload_java_file(
     filename: str,
     commit_message: str,
     overwrite: bool = False,
+    folder: str = "",
 ) -> dict[str, str]:
     """Create or update a Java source file in a GitHub repository."""
     if not _JAVA_FILENAME_PATTERN.fullmatch(filename):
         raise ValueError(
             "Filename must be a valid Java filename ending in .java."
         )
+    clean_folder = folder.strip()
+    if clean_folder and not _FOLDER_PATTERN.fullmatch(clean_folder):
+        raise ValueError(
+            "Folder name must contain only letters, numbers, hyphens, or underscores."
+        )
 
+    repo_path = f"{clean_folder}/{filename}" if clean_folder else filename
     content_url = (
         f"{GITHUB_API_URL}/repos/{quote(username, safe='')}/"
-        f"{quote(repo, safe='')}/contents/{quote(filename, safe='')}"
+        f"{quote(repo, safe='')}/contents/{quote(repo_path, safe='/')}"
     )
     headers = _headers(token)
 
@@ -197,7 +205,7 @@ def upload_java_file(
     file_sha: str | None = None
     if existing_file.status_code == 200:
         if not overwrite:
-            raise GitHubFileExistsError(filename)
+            raise GitHubFileExistsError(repo_path)
         try:
             file_sha = existing_file.json()["sha"]
         except (ValueError, KeyError, TypeError) as exc:
@@ -247,7 +255,7 @@ def upload_java_file(
         )
 
     return {
-        "filename": filename,
+        "filename": repo_path,
         "action": "updated" if file_sha is not None else "created",
         "commit_url": commit_url,
         "file_url": file_url,
@@ -285,16 +293,19 @@ def _raise_repository_response_error(
     raise GitHubRepositoryError(status_code, message)
 
 
-def _validate_root_filename(filename: str) -> None:
+def _validate_repository_path(filename: str) -> None:
     if (
         not filename
         or filename != filename.strip()
-        or filename in {".", ".."}
-        or "/" in filename
+        or filename.startswith("/")
+        or filename.endswith("/")
         or "\\" in filename
         or any(ord(character) < 32 or ord(character) == 127 for character in filename)
     ):
-        raise ValueError("A valid repository root filename is required.")
+        raise ValueError("A valid repository file path is required.")
+    segments = filename.split("/")
+    if any(not segment or segment in {".", ".."} for segment in segments):
+        raise ValueError("A valid repository file path is required.")
 
 
 def _get_file_last_modified(
@@ -336,10 +347,35 @@ def _get_file_last_modified(
     return date_str if isinstance(date_str, str) and date_str else None
 
 
+def _extract_files_from_contents(
+    contents: list[object], prefix: str = ""
+) -> list[dict[str, str | int | None]]:
+    files: list[dict[str, str | int | None]] = []
+    for item in contents:
+        if not isinstance(item, dict) or item.get("type") != "file":
+            continue
+        name = item.get("name")
+        html_url = item.get("html_url")
+        size = item.get("size")
+        if (
+            not isinstance(name, str)
+            or not isinstance(html_url, str)
+            or not isinstance(size, int)
+        ):
+            raise GitHubServiceError(
+                "GitHub returned incomplete information for a repository file."
+            )
+        if prefix and name == ".gitkeep":
+            continue
+        full_name = f"{prefix}/{name}" if prefix else name
+        files.append({"name": full_name, "size": size, "html_url": html_url})
+    return files
+
+
 def list_repository_files(
     username: str, repo: str, branch: str, token: str
 ) -> list[dict[str, str | int | None]]:
-    """List regular files at the configured repository's root."""
+    """List regular files at the repository root and in the Leetcode folder."""
     contents_url = f"{_repository_url(username, repo)}/contents"
     try:
         response = requests.get(
@@ -365,22 +401,40 @@ def list_repository_files(
     if not isinstance(contents, list):
         raise GitHubServiceError("GitHub returned an invalid repository file list.")
 
-    files: list[dict[str, str | int | None]] = []
-    for item in contents:
-        if not isinstance(item, dict) or item.get("type") != "file":
-            continue
-        name = item.get("name")
-        html_url = item.get("html_url")
-        size = item.get("size")
-        if (
-            not isinstance(name, str)
-            or not isinstance(html_url, str)
-            or not isinstance(size, int)
-        ):
-            raise GitHubServiceError(
-                "GitHub returned incomplete information for a repository file."
+    files = _extract_files_from_contents(contents)
+
+    has_leetcode_dir = any(
+        isinstance(item, dict)
+        and item.get("type") == "dir"
+        and item.get("name") == "Leetcode"
+        for item in contents
+    )
+    if has_leetcode_dir:
+        try:
+            lc_response = requests.get(
+                f"{contents_url}/Leetcode",
+                headers=_headers(token),
+                params={"ref": branch},
+                timeout=REQUEST_TIMEOUT_SECONDS,
             )
-        files.append({"name": name, "size": size, "html_url": html_url})
+        except requests.RequestException as exc:
+            raise GitHubServiceError(
+                "Could not reach GitHub to list Leetcode files. Please try again."
+            ) from exc
+
+        if lc_response.ok:
+            try:
+                lc_contents = lc_response.json()
+            except ValueError as exc:
+                raise GitHubServiceError(
+                    "GitHub returned an invalid Leetcode file list."
+                ) from exc
+            if isinstance(lc_contents, list):
+                files.extend(
+                    _extract_files_from_contents(lc_contents, prefix="Leetcode")
+                )
+        elif lc_response.status_code != 404:
+            _raise_repository_response_error(lc_response.status_code, "list")
 
     if files:
         max_workers = min(8, len(files))
@@ -407,10 +461,10 @@ def delete_repository_file(
     filename: str,
     commit_message: str,
 ) -> dict[str, str]:
-    """Delete one repository-root file and return the resulting commit URL."""
-    _validate_root_filename(filename)
+    """Delete one repository file and return the resulting commit URL."""
+    _validate_repository_path(filename)
     contents_url = (
-        f"{_repository_url(username, repo)}/contents/{quote(filename, safe='')}"
+        f"{_repository_url(username, repo)}/contents/{quote(filename, safe='/')}"
     )
     headers = _headers(token)
 
@@ -480,10 +534,10 @@ def delete_repository_file(
 def get_repository_file_content(
     username: str, repo: str, branch: str, token: str, filename: str
 ) -> dict[str, str]:
-    """Fetch and decode the text content of a repository-root file."""
-    _validate_root_filename(filename)
+    """Fetch and decode the text content of a repository file."""
+    _validate_repository_path(filename)
     contents_url = (
-        f"{_repository_url(username, repo)}/contents/{quote(filename, safe='')}"
+        f"{_repository_url(username, repo)}/contents/{quote(filename, safe='/')}"
     )
 
     try:

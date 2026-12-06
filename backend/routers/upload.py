@@ -18,6 +18,7 @@ class UploadRequest(BaseModel):
     filename: str
     commit_message: str
     overwrite: bool = False
+    folder: str = ""
 
 
 @router.post("/upload", response_model=None)
@@ -56,6 +57,7 @@ def upload_code(request: UploadRequest) -> dict[str, object] | JSONResponse:
             filename=filename,
             commit_message=commit_message,
             overwrite=request.overwrite,
+            folder=request.folder.strip(),
         )
     except GitHubFileExistsError as exc:
         return JSONResponse(

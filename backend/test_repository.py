@@ -217,6 +217,82 @@ class GitHubRepositoryTests(unittest.TestCase):
             },
         )
 
+    @patch("services.github_service.requests.get")
+    def test_list_includes_leetcode_folder_files_and_skips_gitkeep(self, get_mock):
+        def fake_get(url, headers=None, params=None, timeout=None):
+            if url.endswith("/contents"):
+                return _github_response(
+                    200,
+                    [
+                        {
+                            "type": "file",
+                            "name": "Main.java",
+                            "size": 15,
+                            "html_url": "https://github.com/o/r/blob/main/Main.java",
+                        },
+                        {"type": "dir", "name": "Leetcode"},
+                        {"type": "dir", "name": "src"},
+                    ],
+                )
+            if url.endswith("/contents/Leetcode"):
+                return _github_response(
+                    200,
+                    [
+                        {
+                            "type": "file",
+                            "name": ".gitkeep",
+                            "size": 0,
+                            "html_url": "https://github.com/o/r/blob/main/Leetcode/.gitkeep",
+                        },
+                        {
+                            "type": "file",
+                            "name": "TwoSum.java",
+                            "size": 42,
+                            "html_url": "https://github.com/o/r/blob/main/Leetcode/TwoSum.java",
+                        },
+                    ],
+                )
+            if url.endswith("/commits") and params.get("path") == "Leetcode/TwoSum.java":
+                return _github_response(
+                    200,
+                    [{"commit": {"committer": {"date": "2026-12-06T12:00:00Z"}}}],
+                )
+            return _github_response(404)
+
+        get_mock.side_effect = fake_get
+
+        result = github_service.list_repository_files(
+            "octocat", "DSA", "main", "ghp_token"
+        )
+
+        self.assertEqual(
+            [item["name"] for item in result], ["Leetcode/TwoSum.java", "Main.java"]
+        )
+        self.assertEqual(result[0]["last_modified"], "2026-12-06T12:00:00Z")
+
+    @patch("services.github_service.requests.get")
+    def test_get_file_content_supports_leetcode_folder_path(self, get_mock):
+        get_mock.return_value = _github_response(
+            200,
+            {
+                "content": "cHVibGljIGNsYXNzIFR3b1N1bSB7fQ==\n",
+                "html_url": "https://github.com/o/r/blob/main/Leetcode/TwoSum.java",
+            },
+        )
+
+        result = github_service.get_repository_file_content(
+            "octocat", "DSA", "main", "ghp_token", "Leetcode/TwoSum.java"
+        )
+
+        self.assertEqual(result["filename"], "Leetcode/TwoSum.java")
+        self.assertEqual(result["content"], "public class TwoSum {}")
+        get_mock.assert_called_once_with(
+            "https://api.github.com/repos/octocat/DSA/contents/Leetcode/TwoSum.java",
+            headers=ANY,
+            params={"ref": "main"},
+            timeout=10,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

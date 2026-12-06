@@ -635,7 +635,8 @@
   font-weight: 600;
 }
 
-.field input {
+.field input,
+.field select {
   width: 100%;
   min-height: 44px;
   padding: 10px 12px;
@@ -645,6 +646,7 @@
   color: #f3f6ff;
   font: inherit;
   font-weight: 400;
+  color-scheme: dark;
 }
 
 .field input::placeholder {

@@ -53,7 +53,7 @@ def get_repository_files() -> dict[str, list[dict[str, str | int | None]]]:
     return {"files": files}
 
 
-@router.get("/files/{filename}")
+@router.get("/files/{filename:path}")
 def get_file_content(filename: str) -> dict[str, str]:
     settings = _configured_settings()
     clean_name = filename.strip()

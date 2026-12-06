@@ -158,7 +158,7 @@ export default function RepositoryFilesPage({ settings }) {
     >
       <div className="repository-files-heading">
         <div>
-          <h1 id="repository-files-title">Repository root files</h1>
+          <h1 id="repository-files-title">Repository files</h1>
           <p>
             {settings.username}/{settings.repo} on {settings.branch}
           </p>
@@ -196,7 +196,7 @@ export default function RepositoryFilesPage({ settings }) {
           Loading repository files...
         </p>
       ) : errorMessage ? null : files.length === 0 ? (
-        <p className="repository-empty">There are no files in the repository root.</p>
+        <p className="repository-empty">There are no files in the repository.</p>
       ) : (
         <>
           <div className="repository-filter-bar">
